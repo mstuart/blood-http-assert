@@ -1,33 +1,12 @@
 # Get started
 
-Test HTTP responses in Blood with composable checks for status codes, repeated headers and response bodies.
-
-<!-- download -->
-
-## Verify your checkout
-
-Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a supported C compiler. Extract the source archive and run these commands in the library directory.
-
-```sh
-blood pkg fetch
-blood check --frozen
-blood test --engine native --frozen
-bash scripts/check-examples.sh
-```
-
-The script uses a temporary application and a fresh package cache. Allow Git access to fetch any dependencies. The examples use local fixtures.
+Use Blood's in-memory HTTP stub to return a catalog response. The test checks the status, a single `Content-Type` field, and the entire JSON document without contacting a server.
 
 ## Install as a test dependency
 
-Use a Git checkout of this package. For a source archive, create a local revision in the extracted directory first.
+Use [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27), Git, and a native compiler supported by Blood. Git needs access to the public package repositories on the first run.
 
-```sh
-git init -b main
-git add -- src package.blood package.lock LICENSE
-git commit -m "Import blood-http-assert 0.1.0"
-```
-
-Create an empty directory for the test application, run `git init`, and save the manifest below as `package.blood`. Replace the file URL with the absolute path to the library checkout and `COMMIT` with the full output of `git rev-parse HEAD` in that checkout. For a shared project, use a Git URL and commit that every build machine can fetch.
+In a new directory, run `git init` and save this file as `package.blood`. If you already have a package, merge the dependencies and grants by name.
 
 ```text
 Package {
@@ -38,7 +17,7 @@ Package {
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     test_deps: [
-        Dep { name: "httpassert", source: .Git { url: "file:///absolute/path/to/blood-http-assert", rev: "COMMIT" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "httpassert", source: .Git { url: "https://github.com/mstuart/blood-http-assert.git", rev: "8bb260e3a184aad9dcd880233891b1a7eea24076" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
@@ -48,11 +27,11 @@ Package {
 }
 ```
 
-In an existing project, merge the dependencies and grants by name. Keep `httpassert` in `test_deps`. The capabilities and grants come from the [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood). The assertion functions perform no network I/O. In a workspace, set the toolchain and grants in `workspace.blood`.
+Keep `httpassert` in `test_deps` and `http` in `deps`. The [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/package.blood) requires the listed capabilities and grants. The assertion functions perform no network I/O. For a workspace, put `toolchain` and `grants` in `workspace.blood`.
 
 ## Test a response
 
-Save this test as `client_tests.blood` next to the example manifest. For an existing package, put the test in its source directory and use its namespace.
+Save `client_tests.blood` beside the manifest or in your configured `src` directory. Change `namespace examples` if your package has a different name.
 
 ```blood
 namespace examples
@@ -73,13 +52,48 @@ test "check the catalog response" {
 }
 ```
 
-Run these commands in the test application and commit `package.blood` and `package.lock` together.
+Run these commands in the application root.
 
 ```sh
 blood pkg lock
+blood check --frozen
 blood test --engine native --frozen
 ```
 
-The test passes because header names ignore ASCII case and JSON object members can appear in any order. Each `?` propagates the first failed check to the test runner.
+The test passes because header names ignore ASCII case and the JSON comparison ignores object member order. Change the expected count to `2` to see a `.JsonMismatch` at depth 1. Change it back before committing your test, `package.blood`, and `package.lock`.
 
-Read the [guide](guide.md) for more examples and the [API reference](api.md) for signatures.
+The fixtures run in memory. Once the dependencies are cached, rerun the tests with `blood test --engine native --frozen --offline`.
+
+The [official HTTP package](https://github.com/anomalyco/blood/blob/v0.0.27/pkg/http/README.md) warns that its TLS and cryptography are pre-alpha and unaudited. Don't use them in production.
+
+The [assertion guide](guide.md) explains repeated fields, partial JSON comparisons, and binary fixtures. See the [API reference](api.md) for each error variant.
+
+## Run all examples
+
+You can run the [example project](https://github.com/mstuart/blood-http-assert/tree/main/examples) with its own `package.blood`. Extract the example ZIP into an empty directory and run these commands there. Git needs access to GitHub for the first install.
+
+<!-- examples -->
+
+```sh
+git init -q
+blood pkg lock
+blood check --frozen
+blood test --engine native --frozen
+```
+
+Expect `passed=6` and `failed=0`. Once the dependencies are cached, rerun the tests with `blood test --engine native --frozen --offline`.
+
+## Verify your checkout
+
+To test a local change to the assertion library, extract the source archive and run these commands from its root.
+
+<!-- download -->
+
+```sh
+blood pkg fetch
+blood check --frozen
+blood test --engine native --frozen
+bash scripts/check-examples.sh
+```
+
+The script uses a fresh package cache and runs the examples against a snapshot of the working source.

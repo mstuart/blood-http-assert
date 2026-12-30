@@ -1,0 +1,16 @@
+Package {
+    name: "examples"
+    toolchain: "0.0.27"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    test_deps: [
+        Dep { name: "httpassert", source: .Git { url: "https://github.com/mstuart/blood-http-assert.git", rev: "8bb260e3a184aad9dcd880233891b1a7eea24076" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+    ]
+}

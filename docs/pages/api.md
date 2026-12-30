@@ -1,6 +1,6 @@
 # API reference
 
-Use the `httpassert` namespace with Blood 0.0.27. The [guide](guide.md) shows how to combine these calls. The signatures below show public members only.
+Use the `httpassert` namespace with Blood 0.0.27. The [guide](guide.md) shows how to combine these calls. Each check borrows the same buffered response and returns normally on success. Use `?` to propagate an `Error` or `try` to inspect it.
 
 ## Limits
 
@@ -10,7 +10,7 @@ Checks operate on an already buffered `http.ClientResponse`. Bound the response 
 
 ### bytes
 
-Require an exact byte match, including embedded NULs.
+Compare the full body, including embedded NUL bytes. On `.Body`, `at` is the first differing byte or the length of the shorter body when the other has an extra suffix.
 
 ```text
 pub fn bytes(res: http.ClientResponse, expected: [u8]) fails { Error }
@@ -18,7 +18,7 @@ pub fn bytes(res: http.ClientResponse, expected: [u8]) fails { Error }
 
 ### header
 
-Require one occurrence of name with exactly the supplied bytes.
+Require exactly one occurrence, comparing the name without ASCII case and the value byte for byte. A missing or repeated field fails with `.HeaderCount` before value comparison.
 
 ```text
 pub fn header(res: http.ClientResponse, name: str, expected: [u8]) fails { Error }
@@ -26,7 +26,7 @@ pub fn header(res: http.ClientResponse, name: str, expected: [u8]) fails { Error
 
 ### header_count
 
-Count entries by ASCII case-insensitive name. Use zero to require absence.
+Require an exact occurrence count. Use zero to require absence. All header checks validate the name first. A malformed name fails with `.InvalidHeaderName`.
 
 ```text
 pub fn header_count(res: http.ClientResponse, name: str, expected: u64) fails { Error }
@@ -34,7 +34,7 @@ pub fn header_count(res: http.ClientResponse, name: str, expected: u64) fails { 
 
 ### header_values
 
-Require every occurrence in insertion order. Values match byte for byte, without comma splitting or trimming. Other header names do not participate.
+Require every occurrence in insertion order. Values match byte for byte, without comma splitting or trimming. Other header names do not participate. The count must match before comparison starts. `.HeaderValue.index` counts matching entries from zero and `at` is the byte offset in that value.
 
 ```text
 pub fn header_values(res: http.ClientResponse, name: str, expected: [str]) fails { Error }
@@ -50,7 +50,7 @@ pub fn json(res: http.ClientResponse, expected: str) fails { Error }
 
 ### json_at
 
-Compare the value at a path of literal keys or decimal array indices. An empty path selects the root. The expected argument is always JSON text.
+Compare the value at a path of literal keys or decimal array indices. An empty path selects the root. Supply the expected value as JSON text. Every array index must fit in `u64` and use ASCII digits with no leading zeros except `0`. A missing member, out-of-range index, or traversal through a scalar fails with `.MissingPath`.
 
 ```text
 pub fn json_at(res: http.ClientResponse, path: [str], expected: str) fails { Error }
@@ -84,7 +84,7 @@ pub fn text(res: http.ClientResponse, expected: str) fails { Error }
 
 ### Difference
 
-The first structural difference found while comparing JSON.
+The first difference in the selected value. `.Kind` distinguishes types. `.Value` compares scalars. `.Length` compares collection sizes before the checker looks at their contents. `.MissingKey` means an object with the right number of members lacks an expected name.
 
 ```text
 pub enum Difference {
@@ -97,7 +97,7 @@ pub enum Difference {
 
 ### Error
 
-Failures carry no response text, URL, header names, values, JSON keys, or expected literals. All offsets and indices start at zero.
+Failures carry no response text, URL, header names, values, JSON keys, or expected literals. All byte offsets, occurrence indices, and path segments start at zero. JSON depth also starts at zero for the document root, even when selecting a subtree. The [guide](guide.md#diagnose-a-failure) explains how to interpret a failed check.
 
 ```text
 pub enum Error {

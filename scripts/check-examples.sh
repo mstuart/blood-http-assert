@@ -28,25 +28,12 @@ rev=$("${clean[@]}" git rev-parse HEAD)
 
 cd "$work/consumer"
 "${clean[@]}" git init -q
+
 cp "$root"/examples/*_tests.blood .
-cat > package.blood <<MANIFEST
-Package {
-    name: "examples"
-    toolchain: "0.0.27"
-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    deps: [
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
-    test_deps: [
-        Dep { name: "httpassert", source: .Git { url: "file://$work/library", rev: "$rev" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-    ]
-    grants: [
-        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
-        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
-    ]
-}
-MANIFEST
+# Use the exact consumer manifest from the docs with the snapshot as the source.
+sed -E "s|url: \"https://github.com/mstuart/blood-http-assert.git\", rev: \"[0-9a-f]{40}\"|url: \"file://$work/library\", rev: \"$rev\"|" \
+    "$root/examples/package.blood" > package.blood
+grep -Fq "file://$work/library" package.blood
 
 "${clean[@]}" blood --version
 "${clean[@]}" blood pkg lock

@@ -1,0 +1,12 @@
+namespace examples
+
+test "check a catalog response" {
+    let res = http.ClientResponse {
+        status: 200,
+        body: std.bytes.of_str(r#"{"count":1,"titles":["Dune"]}"#),
+    }
+    res.headers.append("Content-Type", "application/json")?
+    httpassert.status(res, 200)?
+    httpassert.header(res, "content-type", "application/json")?
+    httpassert.json(res, r#"{"titles":["Dune"],"count":1}"#)?
+}

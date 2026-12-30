@@ -1,8 +1,6 @@
 # Assertion guide
 
-Check repeated response fields, match a JSON subtree and diagnose failed assertions.
-
-Run `bash scripts/check-examples.sh` in the library root to try each example in a separate consumer package. Start with the [installation instructions](start.md).
+After [installing the package](start.md), use `?` for conditions that must pass. Use `try` to inspect a specific failure. The checks borrow the same `http.ClientResponse`, so you can make several assertions before passing it to your application code.
 
 ## Choose a check
 
@@ -20,23 +18,9 @@ Run `bash scripts/check-examples.sh` in the library root to try each example in 
 
 Repeated header checks preserve commas, spaces, and case in each field value. Use byte checks for binary bodies. All body checks use the buffered response. Configure a response size limit on your HTTP client before reading untrusted data.
 
-## Compare JSON
-
-Pass JSON text as the expectation, including quotes around JSON strings. Both checks parse the expected document first with `std.json`, then the response body. They reject duplicate keys anywhere in either document and use the standard parser's nesting limit of 128. Check `Content-Type` separately if your API requires it.
-
-Whitespace between tokens and object member order can differ. Arrays preserve order. Strings compare after decoding escapes. Numbers compare by exact spelling, so `1` and `1.0` differ and large IDs retain all their digits.
-
-A path is a slice of literal keys and array indices. An empty slice selects the root. Use zero-based decimal indices with no signs or leading zeros. A missing path differs from a JSON `null`.
-
-## Diagnose a failure
-
-Use `try` to inspect a failure. Byte offsets, header occurrence indices, and path segments start at zero. JSON depth starts at the document root, including when you use `json_at`. For example, a mismatch at the first element of the root array has depth 1.
-
-The error type limits what the assertion includes in a diagnostic. Transport errors, test names, and application logs can still expose data. Use synthetic credentials and fixtures.
-
 ## Verify each Set-Cookie header in order
 
-Check repeated fields in order when a combined string would lose information.
+Use `header` for a single field. If a server can return several cookies, `header_values` verifies both the count and order. It ignores unrelated fields between cookies and compares each value exactly as stored.
 
 ```blood
 namespace examples
@@ -52,9 +36,11 @@ test "verify each Set-Cookie header in order" {
 }
 ```
 
+An empty value still counts as one occurrence. Check `header_count(res, "Location", 0)?` when a redirect header must be absent. A malformed name fails with `.InvalidHeaderName` even when the expected count is zero.
+
 ## Check a binary response without decoding it as text
 
-Match raw bytes for binary payloads. For text, validate UTF-8 before you compare values.
+`bytes` accepts zero bytes and arbitrary binary content. The same body can pass a byte check and fail `text`. The invalid byte here is `255` at offset 1.
 
 ```blood
 namespace examples
@@ -68,9 +54,19 @@ test "check a binary response without decoding it as text" {
 }
 ```
 
+For valid UTF-8, `text` preserves case, line endings, and trailing spaces. If two files look alike but differ at the end, check for an extra newline.
+
+## Compare JSON
+
+Pass JSON text as the expectation, including quotes around JSON strings. Both checks parse the expected document first with `std.json`, then the response body. They reject duplicate keys anywhere in either document and use the standard parser's nesting limit of 128. Check `Content-Type` separately if your API requires it.
+
+Whitespace between tokens and object member order can differ. Arrays preserve order. Strings compare after decoding escapes. Numbers compare by exact spelling, so `1` and `1.0` differ and large IDs retain all their digits.
+
+A path is a slice of literal keys and array indices. An empty slice selects the root. Use zero-based decimal indices with no signs or leading zeros. A missing path differs from a JSON `null`.
+
 ## Select one book by index
 
-Select object keys and array positions one segment at a time. Supply the expected value as JSON text.
+The cursor can change on each request, so compare only the title of the first book. The outer raw string delimiter in `r#""Dune""#` leaves a complete JSON string, including the quotation marks.
 
 ```blood
 namespace examples
@@ -85,9 +81,15 @@ test "select one book by index" {
 }
 ```
 
+An object key such as `a.b` occupies one segment. For an array, `"01"` fails with `.InvalidIndex`, while a valid index outside the array fails with `.MissingPath`. Both report the zero-based segment position. A comparison at the selected title reports depth 3, counting from the response root.
+
+## Diagnose a failure
+
+Check `.Expected` and `.Actual` on JSON parse errors. The assertion parses the expectation first. A malformed expectation can prevent the body from being checked. For valid documents, see the [difference reasons](api.md#difference).
+
 ## Inspect the first mismatch without logging the payload
 
-Use structured error details to locate the mismatch. Keep the fixture and transport logs free of credentials.
+`denied` and `deny` share three bytes. The fourth byte differs, so the error reports `at: 3` and the two lengths.
 
 ```blood
 namespace examples
@@ -100,4 +102,4 @@ test "inspect the first mismatch without logging the payload" {
 }
 ```
 
-See the [API reference](api.md) for the complete list of declarations.
+The assertion error excludes URLs, header names, values, JSON keys, and response text. Keep credentials out of fixtures, transport errors, and logs as well.
