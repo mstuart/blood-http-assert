@@ -1,0 +1,10 @@
+namespace examples
+
+test "select one book by index" {
+    let res = http.ClientResponse {
+        status: 200,
+        body: std.bytes.of_str(r#"{"books":[{"title":"Dune"}],"cursor":"abc"}"#),
+    }
+    let path: Vec<str> = ["books", "0", "title"]
+    httpassert.json_at(res, path.view_of(), r#""Dune""#)?
+}

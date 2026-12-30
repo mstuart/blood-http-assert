@@ -1,0 +1,105 @@
+namespace httpassert
+
+test "JSON ignores object order at every level and decodes escapes" {
+    let res = response(r#"{"a":[{"x":"\u00e9","y":false},null],"b":1}"#)
+    json(res, r#" { "b" : 1, "a": [ {"y":false, "x":"é"}, null ] } "#)?
+    json(response(r#"{"\u0061":1}"#), r#"{"a":1}"#)?
+}
+
+test "arrays require the same number and order of elements" {
+    let res = response("[1,2,3]")
+    assert (try json(res, "[1,3,2]")) is .Err(.JsonMismatch { depth: 1, reason: .Value })
+    assert (try json(res, "[1,2]")) is .Err(.JsonMismatch { depth: 0, reason: .Length })
+    assert (try json(res, "[1,null,3]")) is .Err(.JsonMismatch { depth: 1, reason: .Kind })
+}
+
+test "JSON object comparisons distinguish missing keys extra members and mismatched values" {
+    let res = response(r#"{"a":{"b":1}}"#)
+    assert (try json(res, r#"{"a":{"c":1}}"#)) is .Err(.JsonMismatch { depth: 1, reason: .MissingKey })
+    assert (try json(res, "{}")) is .Err(.JsonMismatch { depth: 0, reason: .Length })
+    assert (try json(res, r#"{"a":{"b":2}}"#)) is .Err(.JsonMismatch { depth: 2, reason: .Value })
+}
+
+test "preserve exact decimal spelling without floating point rounding" {
+    json(response("9007199254740993"), "9007199254740993")?
+    assert (try json(response("9007199254740993"), "9007199254740992")) is .Err(.JsonMismatch { reason: .Value, .. })
+    for other in ["1.0", "1e0", "1.00"] {
+        assert (try json(response("1"), other)) is .Err(.JsonMismatch { reason: .Value, .. })
+    }
+    assert (try json(response("-0"), "0")) is .Err(.JsonMismatch { reason: .Value, .. })
+}
+
+test "JSON scalars, empty containers and empty paths compare at the root" {
+    let path: Vec<str> = []
+    for value in ["null", "true", "false", "[]", "{}", "0", r#""""#] {
+        json(response(value), value)?
+        json_at(response(value), path.view_of(), value)?
+    }
+    assert (try json(response("true"), "false")) is .Err(.JsonMismatch { reason: .Value, .. })
+    assert (try json(response("[]"), "{}")) is .Err(.JsonMismatch { reason: .Kind, .. })
+}
+
+test "JSON rejects trailing input and invalid syntax and identifies the offending side" {
+    assert (try json(response("null x"), "null")) is .Err(.InvalidJson { side: .Actual, at: 5 })
+    assert (try json(response("null"), "null x")) is .Err(.InvalidJson { side: .Expected, at: 5 })
+    for bad in ["", "null null", "{", "[1,]", "NaN", "01"] {
+        assert (try json(response(bad), "null")) is .Err(.InvalidJson { side: .Actual, .. })
+        assert (try json(response(bad), bad)) is .Err(.InvalidJson { side: .Expected, .. })
+    }
+}
+
+test "invalid UTF-8 inside JSON strings is rejected" {
+    let res = http.ClientResponse { status: 200, body: [34, 255, 34] }
+    assert (try json(res, r#""�""#)) is .Err(.InvalidJson { side: .Actual, .. })
+}
+
+test "duplicate decoded names invalidate both actual and expected documents" {
+    let duplicate = r#"{"a":[{"x":1,"\u0078":2}]}"#
+    assert (try json(response(duplicate), "{}")) is .Err(.DuplicateKey { side: .Actual, depth: 2 })
+    assert (try json(response("{}"), duplicate)) is .Err(.DuplicateKey { side: .Expected, depth: 2 })
+    assert (try json(response(duplicate), duplicate)) is .Err(.DuplicateKey { side: .Expected, depth: 2 })
+}
+
+test "paths select literal keys including empty names slash dot and leading zeroes" {
+    let res = response(r#"{"":{"a.b":[{"c/d":{"01":null}}]}}"#)
+    let path: Vec<str> = ["", "a.b", "0", "c/d", "01"]
+    json_at(res, path.view_of(), "null")?
+    assert (try json_at(res, path.view_of(), "0")) is .Err(.JsonMismatch { depth: 5, reason: .Kind })
+    let missing: Vec<str> = ["", "a.b", "0", "c/d", "1"]
+    assert (try json_at(res, missing.view_of(), "null")) is .Err(.MissingPath { segment: 4 })
+}
+
+test "selection ignores unrelated values but still checks the document for duplicate names" {
+    let path: Vec<str> = ["a"]
+    json_at(response(r#"{"a":1,"b":2}"#), path.view_of(), "1")?
+    let res = response(r#"{"a":1,"b":{"other":4,"other":5}}"#)
+    assert (try json_at(res, path.view_of(), "1")) is .Err(.DuplicateKey { side: .Actual, depth: 1 })
+}
+
+test "array paths require canonical unsigned decimal indices" {
+    let res = response(r#"{"books":["Dune","Foundation"]}"#)
+    let selected: Vec<str> = ["books", "1"]
+    json_at(res, selected.view_of(), r#""Foundation""#)?
+    for invalid in ["", "-", "+0", "-1", " 1", "01", "１", "18446744073709551616"] {
+        let path: Vec<str> = ["books", invalid.clone()]
+        assert (try json_at(res, path.view_of(), "0")) is .Err(.InvalidIndex { segment: 1 })
+    }
+    for valid in ["2", "18446744073709551615"] {
+        let path: Vec<str> = ["books", valid.clone()]
+        assert (try json_at(res, path.view_of(), "0")) is .Err(.MissingPath { segment: 1 })
+    }
+}
+
+test "cannot traverse beyond a scalar or confuse an absent key with null" {
+    let res = response(r#"{"a":null}"#)
+    let absent: Vec<str> = ["b"]
+    let deep: Vec<str> = ["a", "b"]
+    assert (try json_at(res, absent.view_of(), "null")) is .Err(.MissingPath { segment: 0 })
+    assert (try json_at(res, deep.view_of(), "null")) is .Err(.MissingPath { segment: 1 })
+}
+
+test "overly deep JSON is refused by the standard decoder" {
+    let deep = std.text.repeat("[", 130)
+    let tail = std.text.repeat("]", 130)
+    assert (try json(response("$deep$tail"), "[]")) is .Err(.InvalidJson { side: .Actual, .. })
+}

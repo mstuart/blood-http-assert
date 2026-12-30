@@ -1,0 +1,115 @@
+namespace httpassert
+
+// Check both whole documents before walking a path. Never silently select
+// the first or last occurrence of an ambiguous member.
+priv fn validate_keys(v: std.json.Value, side: Side, depth: u64) fails { Error } {
+    match v {
+        .Object { keys, values } => {
+            let seen = Set.new<str>()
+            for i in 0..keys.len() {
+                if !seen.insert(keys.get(i).clone()) { fail .DuplicateKey { side, depth } }
+                validate_keys(values.get(i), side, depth + 1)?
+            }
+        },
+        .List { items } => {
+            for i in 0..items.len() {
+                validate_keys(items.get(i), side, depth + 1)?
+            }
+        },
+        _ => (),
+    }
+}
+
+priv fn parse(raw: [u8], side: Side) -> std.json.Value fails { Error } {
+    let value = try { std.json.Value.parse_bytes(raw)? } catch {
+        err => fail Error.InvalidJson { side, at: err.offset() },
+    }
+    validate_keys(value, side, 0)?
+    move value
+}
+
+// Exact number tokens avoid rounding IDs and counters through floating point.
+priv fn compare(actual: std.json.Value, expected: std.json.Value, depth: u64) fails { Error } {
+    if actual.kind() != expected.kind() { fail .JsonMismatch { depth, reason: .Kind } }
+    match actual {
+        .Object { keys, values } => {
+            let .Object { keys: names, values: wanted } = expected else {
+                fail .JsonMismatch { depth, reason: .Kind }
+            }
+            if keys.len() != names.len() { fail .JsonMismatch { depth, reason: .Length } }
+            let positions = Map.new<str, u64>()
+            for i in 0..keys.len() { positions.insert(keys.get(i).clone(), i) }
+            for i in 0..names.len() {
+                let .Some(j) = positions.lookup_str(names.get(i)) else {
+                    fail .JsonMismatch { depth, reason: .MissingKey }
+                }
+                compare(values.get(j), wanted.get(i), depth + 1)?
+            }
+        },
+        .List { items } => {
+            let .List { items: wanted } = expected else { fail .JsonMismatch { depth, reason: .Kind } }
+            if items.len() != wanted.len() { fail .JsonMismatch { depth, reason: .Length } }
+            for i in 0..items.len() { compare(items.get(i), wanted.get(i), depth + 1)? }
+        },
+        _ => {
+            if actual != expected { fail .JsonMismatch { depth, reason: .Value } }
+        },
+    }
+}
+
+priv fn array_index(token: str, segment: u64) -> u64 fails { Error } {
+    if token.is_empty() || (token.len() > 1 && token.starts_with("0")) { fail .InvalidIndex { segment } }
+    let n = 0u64
+    let raw: [u8] = token
+    for b in raw {
+        if b < '0' || b > '9' { fail .InvalidIndex { segment } }
+        let digit = b.to_u64() - 48
+        if n > (std.u64.MAX - digit) / 10 { fail .InvalidIndex { segment } }
+        n = n * 10 + digit
+    }
+    n
+}
+
+priv fn select_value(
+    value: std.json.Value, path: [str], segment: u64, expected: std.json.Value,
+) fails { Error } {
+    if segment == path.len() {
+        compare(value, expected, segment)?
+        return
+    }
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                if keys.get(i) == path[segment] {
+                    select_value(values.get(i), path, segment + 1, expected)?
+                    return
+                }
+            }
+        },
+        .List { items } => {
+            let i = array_index(path[segment], segment)?
+            if i < items.len() {
+                select_value(items.get(i), path, segment + 1, expected)?
+                return
+            }
+        },
+        _ => (),
+    }
+    fail .MissingPath { segment }
+}
+
+/// Compare a whole JSON document. Ignore object order and whitespace between
+/// tokens. Preserve array order, exact numbers, and decoded string contents.
+pub fn json(res: http.ClientResponse, expected: str) fails { Error } {
+    let wanted = parse(expected, .Expected)?
+    let actual = parse(res.bytes(), .Actual)?
+    compare(actual, wanted, 0)?
+}
+
+/// Compare the value at a path of literal keys or decimal array indices.
+/// An empty path selects the root. The expected argument is always JSON text.
+pub fn json_at(res: http.ClientResponse, path: [str], expected: str) fails { Error } {
+    let wanted = parse(expected, .Expected)?
+    let actual = parse(res.bytes(), .Actual)?
+    select_value(actual, path, 0, wanted)?
+}

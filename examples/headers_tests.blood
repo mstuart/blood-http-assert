@@ -1,0 +1,11 @@
+namespace examples
+
+test "verify each Set-Cookie header in order" {
+    let res = http.ClientResponse { status: 204 }
+    res.headers.append("Set-Cookie", "lang=en; Path=/")?
+    res.headers.append("X-Trace", "test")?
+    res.headers.append("set-cookie", "theme=dark; Path=/")?
+    let cookies: Vec<str> = ["lang=en; Path=/", "theme=dark; Path=/"]
+    httpassert.header_values(res, "Set-Cookie", cookies.view_of())?
+    httpassert.header_count(res, "Location", 0)?
+}

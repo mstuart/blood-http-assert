@@ -1,0 +1,8 @@
+namespace examples
+
+test "inspect the first mismatch without logging the payload" {
+    let res = http.ClientResponse { status: 403, body: std.bytes.of_str("denied") }
+    httpassert.status(res, 403)?
+    let result = try httpassert.text(res, "deny")
+    assert result is .Err(.Body { at: 3, expected_len: 4, actual_len: 6 })
+}

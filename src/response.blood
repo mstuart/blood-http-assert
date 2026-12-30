@@ -1,0 +1,102 @@
+namespace httpassert
+
+/// Which JSON document failed to parse or contained duplicate names.
+@derive(Copy, Eq, Show)
+pub enum Side {
+    Expected
+    Actual
+}
+
+/// The first structural difference found while comparing JSON.
+@derive(Copy, Eq, Show)
+pub enum Difference {
+    Kind
+    Value
+    Length
+    MissingKey
+}
+
+/// Failures carry no response text, URL, header names, values, JSON keys,
+/// or expected literals. All offsets and indices start at zero.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    Status { expected: u16, actual: u16 }
+    NotSuccessful { actual: u16 }
+    InvalidHeaderName
+    HeaderCount { expected: u64, actual: u64 }
+    HeaderValue { index: u64, at: u64 }
+    Body { at: u64, expected_len: u64, actual_len: u64 }
+    InvalidUtf8 { at: u64 }
+    InvalidJson { side: Side, at: u64 }
+    DuplicateKey { side: Side, depth: u64 }
+    InvalidIndex { segment: u64 }
+    MissingPath { segment: u64 }
+    JsonMismatch { depth: u64, reason: Difference }
+}
+
+/// Require exactly the expected HTTP status, including for error responses.
+pub fn status(res: http.ClientResponse, expected: u16) fails { Error } {
+    if res.status != expected { fail .Status { expected, actual: res.status } }
+}
+
+/// Require a 2xx response.
+pub fn success(res: http.ClientResponse) fails { Error } {
+    if !res.is_ok() { fail .NotSuccessful { actual: res.status } }
+}
+
+// A missing or extra suffix starts at the length of the shorter value.
+priv fn difference(actual: [u8], expected: [u8]) -> Option<u64> {
+    let n = std.num.min<u64>(actual.len(), expected.len())
+    for i in 0..n {
+        if actual[i] != expected[i] { return .Some(i) }
+    }
+    if actual.len() != expected.len() { return .Some(n) }
+    .None
+}
+
+/// Require an exact byte match, including embedded NULs.
+pub fn bytes(res: http.ClientResponse, expected: [u8]) fails { Error } {
+    if difference(res.bytes(), expected) is .Some(at) {
+        fail .Body { at, expected_len: expected.len(), actual_len: res.body.len() }
+    }
+}
+
+/// Validate the entire body as UTF-8 before comparing it without normalization.
+pub fn text(res: http.ClientResponse, expected: str) fails { Error } {
+    try { std.bytes.validate_utf8(res.bytes())? } catch {
+        std.Malformed { at } => fail Error.InvalidUtf8 { at },
+    }
+    bytes(res, expected)?
+}
+
+/// Count entries by ASCII case-insensitive name. Use zero to require absence.
+pub fn header_count(res: http.ClientResponse, name: str, expected: u64) fails { Error } {
+    try { http.validate_header_name(name)? } catch { _ => fail Error.InvalidHeaderName }
+    let actual = 0u64
+    for field in res.headers.entries() {
+        if field.name.eq_ignore_ascii_case(name) { actual += 1 }
+    }
+    if actual != expected { fail .HeaderCount { expected, actual } }
+}
+
+/// Require one occurrence of name with exactly the supplied bytes.
+pub fn header(res: http.ClientResponse, name: str, expected: [u8]) fails { Error } {
+    header_count(res, name, 1)?
+    if res.headers.get_bytes(name) is .Some(raw) {
+        if difference(raw, expected) is .Some(at) { fail .HeaderValue { index: 0, at } }
+    }
+}
+
+/// Require every occurrence in insertion order. Values match byte for byte,
+/// without comma splitting or trimming. Other header names do not participate.
+pub fn header_values(res: http.ClientResponse, name: str, expected: [str]) fails { Error } {
+    header_count(res, name, expected.len())?
+    let index = 0u64
+    for field in res.headers.entries() {
+        if !field.name.eq_ignore_ascii_case(name) { continue }
+        if difference(field.value.view_of(), expected[index]) is .Some(at) {
+            fail .HeaderValue { index, at }
+        }
+        index += 1
+    }
+}

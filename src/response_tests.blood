@@ -1,0 +1,111 @@
+namespace httpassert
+
+priv fn response(body: str) -> http.ClientResponse {
+    http.ClientResponse { status: 200, body: std.bytes.of_str(body) }
+}
+
+@tag("native-http")
+test "use the same response for status headers text and JSON from a stubbed client" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let fields = http.ClientHeaders.new()
+        fields.append("Content-Type", "application/json")?
+        let body = r#"{"id":3,"title":"Dune"}"#
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(
+            .Get, .Target { target: "/books/3" }, 200u16, move fields, std.bytes.of_str(body),
+        ))
+        let res = http.Client.get("https://catalog.test/books/3")?
+        success(res)?
+        status(res, 200)?
+        header(res, "content-TYPE", "application/json")?
+        text(res, body)?
+        json(res, r#"{"title":"Dune","id":3}"#)?
+        assert res.text()? == body
+        assert http.ClientStubCtrl.requests().len() == 1
+    }
+}
+
+test "success uses exact class boundaries and status supports non-2xx cases" {
+    success(http.ClientResponse { status: 200 })?
+    success(http.ClientResponse { status: 299 })?
+    let res = http.ClientResponse { status: 300 }
+    status(res, 300)?
+    assert (try success(res)) is .Err(.NotSuccessful { actual: 300 })
+    assert (try success(http.ClientResponse { status: 199 })) is .Err(.NotSuccessful { actual: 199 })
+    assert (try status(res, 301)) is .Err(.Status { expected: 301, actual: 300 })
+}
+
+test "header requires exactly one matching field" {
+    let res = response("")
+    assert (try header(res, "X-Tag", "a")) is .Err(.HeaderCount { expected: 1, actual: 0 })
+    res.headers.append("X-Tag", "a")?
+    header(res, "x-tag", "a")?
+    res.headers.append("x-TAG", "a")?
+    assert (try header(res, "x-tag", "a")) is .Err(.HeaderCount { expected: 1, actual: 2 })
+    header_count(res, "x-tag", 2)?
+}
+
+test "empty field and absent field differ" {
+    let res = response("")
+    header_count(res, "X-Test", 0)?
+    let absent: Vec<str> = []
+    header_values(res, "X-Test", absent.view_of())?
+    res.headers.append("X-TEST", "")?
+    header(res, "x-test", "")?
+    assert (try header_values(res, "X-test", absent.view_of())) is .Err(.HeaderCount { expected: 0, actual: 1 })
+}
+
+test "header names must be valid even when testing for absence" {
+    let res = response("")
+    for name in ["", "X Test", "X:Test", "雪", "X\n"] {
+        assert (try header_count(res, name, 0)) is .Err(.InvalidHeaderName)
+    }
+}
+
+test "ordered duplicate field values preserve commas, whitespace and case" {
+    let res = response("")
+    res.headers.append("Set-Cookie", "a=1; Expires=Wed, 01 Jan 2031 00:00:00 GMT")?
+    res.headers.append("Set-Cookie2", "ignored")?
+    res.headers.append("set-cookie", "b=2 ")?
+    let expected: Vec<str> = ["a=1; Expires=Wed, 01 Jan 2031 00:00:00 GMT", "b=2 "]
+    header_values(res, "SET-cookie", expected.view_of())?
+    let wrong: Vec<str> = ["a=1; Expires=Wed, 01 Jan 2031 00:00:00 GMT", "b=2"]
+    assert (try header_values(res, "set-cookie", wrong.view_of())) is .Err(.HeaderValue { index: 1, at: 3 })
+    let reversed: Vec<str> = ["b=2 ", "a=1; Expires=Wed, 01 Jan 2031 00:00:00 GMT"]
+    assert (try header_values(res, "set-cookie", reversed.view_of())) is .Err(.HeaderValue { index: 0, at: 0 })
+    assert (try header(res, "Set-Cookie2", "Ignored")) is .Err(.HeaderValue { index: 0, at: 0 })
+}
+
+test "raw header bytes stay distinct from the UTF-8 replacement character" {
+    let res = response("")
+    let raw: [u8; 2] = [65, 255]
+    res.headers.append_bytes("X-Raw", raw)?
+    header(res, "x-raw", raw)?
+    assert (try header(res, "x-raw", "A�")) is .Err(.HeaderValue { index: 0, at: 1 })
+}
+
+test "text validates all bytes before inspecting mismatches" {
+    let res = http.ClientResponse { status: 200, body: [0, 255, 42] }
+    let raw: [u8; 3] = [0, 255, 42]
+    bytes(res, raw)?
+    assert (try text(res, "x")) is .Err(.InvalidUtf8 { at: 1 })
+    assert (try bytes(res, "\0")) is .Err(.Body { at: 1, expected_len: 1, actual_len: 3 })
+}
+
+test "text comparison preserves NUL, trailing line breaks and Unicode" {
+    let res = response("é\0\n")
+    text(res, "é\0\n")?
+    assert (try text(res, "é\0\r\n")) is .Err(.Body { at: 3, expected_len: 5, actual_len: 4 })
+    assert (try text(res, "é\0\n!")) is .Err(.Body { at: 4, expected_len: 5, actual_len: 4 })
+    text(response(""), "")?
+    bytes(response(""), "")?
+}
+
+test "failure diagnostics exclude request and response material" {
+    let res = response("private-response")
+    res.url = "https://secret.test/query?token=private"
+    res.headers.append("X-Private", "secret")?
+    let assert .Err(problem) = try header(res, "X-Private", "private-expected")
+    let detail = "$problem"
+    assert detail.contains("HeaderValue")
+    assert !detail.contains("secret") && !detail.contains("private") && !detail.contains("X-Private")
+}

@@ -1,0 +1,9 @@
+namespace examples
+
+test "check a binary response without decoding it as text" {
+    let res = http.ClientResponse { status: 200, body: [0, 255, 42] }
+    let expected: [u8; 3] = [0, 255, 42]
+    httpassert.success(res)?
+    httpassert.bytes(res, expected)?
+    assert (try httpassert.text(res, "")) is .Err(.InvalidUtf8 { at: 1 })
+}
