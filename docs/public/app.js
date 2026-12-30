@@ -9,10 +9,23 @@ function toggleMenu(open) {
   nav.classList.toggle("open", open);
   menu.setAttribute("aria-expanded", String(open));
 }
-menu.addEventListener("click", () =>
-  toggleMenu(!nav.classList.contains("open"))
-);
+menu.addEventListener("click", (event) => {
+  const opening = !nav.classList.contains("open");
+  toggleMenu(opening);
+  // Navigation precedes the menu button in tab order.
+  if (opening && event.detail === 0) {
+    nav.querySelector("a")?.focus();
+  }
+});
 document.addEventListener("click", (event) => {
+  if (!event.target.closest(".head")) {
+    toggleMenu(false);
+  }
+});
+window.matchMedia("(max-width: 845px)").addEventListener("change", () => {
+  toggleMenu(false);
+});
+document.addEventListener("focusin", (event) => {
   if (!event.target.closest(".head")) {
     toggleMenu(false);
   }
@@ -62,23 +75,39 @@ for (const button of document.querySelectorAll(".copy")) {
     }, 1800);
   });
 }
+const matches = dialog.querySelector("#matches");
+const indexEntries = window.docIndex.map((entry) => ({
+  ...entry,
+  name: entry.title.toLowerCase(),
+  content: [entry.title, entry.area, entry.text].join(" ").toLowerCase(),
+}));
+const whitespace = /\s+/u;
+function rank(name, query, terms) {
+  if (name === query) {
+    return 0;
+  }
+  if (name.startsWith(query)) {
+    return 1;
+  }
+  if (name.includes(query)) {
+    return 2;
+  }
+  return terms.includes(name) ? 3 : 4;
+}
 function search() {
-  const query = input.value.trim().toLowerCase();
-  const entries = window.docIndex.filter((entry) =>
-    [entry.title, entry.area, entry.text]
-      .join(" ")
-      .toLowerCase()
-      .includes(query)
+  const terms = input.value.toLowerCase().trim().split(whitespace);
+  const query = terms.join(" ");
+  const entries = indexEntries.filter((entry) =>
+    terms.every((term) => entry.content.includes(term))
   );
   entries.sort(
-    (a, b) =>
-      Number(b.title.toLowerCase() === query) -
-        Number(a.title.toLowerCase() === query) ||
-      Number(b.title.toLowerCase().includes(query)) -
-        Number(a.title.toLowerCase().includes(query))
+    (a, b) => rank(a.name, query, terms) - rank(b.name, query, terms)
   );
   results.replaceChildren();
-  for (const entry of entries.slice(0, 10)) {
+  results.scrollTop = 0;
+  matches.textContent =
+    entries.length === 1 ? "1 result" : `${entries.length} results`;
+  for (const entry of entries) {
     const link = document.createElement("a");
     link.href = entry.href;
     link.textContent = entry.title;
@@ -112,6 +141,15 @@ dialog.addEventListener("click", (event) => {
 function navigateResults(event) {
   const choices = [input, ...results.querySelectorAll("a")];
   const current = choices.indexOf(document.activeElement);
+  if (
+    current < 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey
+  ) {
+    return;
+  }
   if (event.key === "Enter" && current === 0) {
     event.preventDefault();
     choices[1]?.click();
@@ -122,6 +160,9 @@ function navigateResults(event) {
   }
 }
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing) {
+    return;
+  }
   if (dialog.open) {
     navigateResults(event);
     return;
@@ -131,7 +172,15 @@ document.addEventListener("keydown", (event) => {
     menu.focus();
   }
   if (
-    event.key === "/" ||
+    !(event.target instanceof Element) ||
+    event.altKey ||
+    event.target.isContentEditable ||
+    event.target.closest("input, textarea, select")
+  ) {
+    return;
+  }
+  if (
+    (event.key === "/" && !event.ctrlKey && !event.metaKey) ||
     ((event.metaKey || event.ctrlKey) && event.key === "k")
   ) {
     event.preventDefault();
@@ -146,6 +195,11 @@ function highlightSection() {
   );
   for (const [index, anchor] of anchors.entries()) {
     anchor.classList.toggle("active", index === active);
+    if (index === active) {
+      anchor.setAttribute("aria-current", "location");
+    } else {
+      anchor.removeAttribute("aria-current");
+    }
   }
 }
 if (anchors.length) {

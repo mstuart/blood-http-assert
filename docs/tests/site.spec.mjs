@@ -233,3 +233,93 @@ test("both example links serve a complete project", async ({
     expect(bytes.includes(file)).toBe(true);
   }
 });
+
+test("search covers each method and ranks exact names before prefixes", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.keyboard.press("Control+k");
+  const input = page.getByRole("searchbox");
+  const links = page.locator("#results a");
+  await expect(links.last()).toHaveAttribute("href", "api.html#side");
+  await expect(page.locator("#matches")).toHaveText(
+    `${await links.count()} results`
+  );
+  await links.last().scrollIntoViewIfNeeded();
+  await input.fill("header");
+  await expect(links.first()).toHaveAttribute("href", "api.html#header");
+  await expect(links.nth(1)).toHaveAttribute("href", "api.html#header-count");
+  expect(
+    await page.locator("#results").evaluate((node) => node.scrollTop)
+  ).toBe(0);
+  await input.fill("  missingpath   JSON_AT ");
+  await expect(links.first()).toHaveAttribute("href", "api.html#json-at");
+  await expect(links).toHaveCount(2);
+  await input.fill("  decimal   JSON_AT ");
+  await expect(page.locator("#matches")).toHaveText("1 result");
+  await input.press("Enter");
+  await expect(page).toHaveURL("/api.html#json-at");
+  await expect(page.locator("h3#json-at")).toBeInViewport();
+  await expect(page.locator("aside [aria-current=location]")).toHaveAttribute(
+    "href",
+    "#functions-and-methods"
+  );
+});
+
+test("shortcuts respect editing, composition and dialog controls", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const field = document.createElement("textarea");
+    document.body.append(field);
+    field.focus();
+  });
+  await page.keyboard.press("/");
+  await expect(page.locator("textarea")).toHaveValue("/");
+  await page.locator("#find").click();
+  const input = page.getByRole("searchbox");
+  await input.fill("limits");
+  await input.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await expect(input).toBeFocused();
+  await input.press("Shift+ArrowDown");
+  await expect(input).toBeFocused();
+  const close = page.getByRole("button", { name: "Close search" });
+  await close.press("ArrowDown");
+  await expect(close).toBeFocused();
+  await input.fill("nothing-matches-this-string");
+  await expect(page.locator("#matches")).toHaveText("0 results");
+  await input.press("Enter");
+  await expect(input).toBeFocused();
+});
+
+test("keyboard menu focus and expansion follow mobile layout", async ({
+  page,
+}) => {
+  await page.setViewportSize(mobile);
+  await page.goto("/");
+  const menu = page.locator("#menu");
+  await menu.press("Enter");
+  await expect(page.locator("#site-nav a").first()).toBeFocused();
+  await page.getByRole("link", { name: "See code" }).focus();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await menu.click();
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await page.setViewportSize({ width: 320, height: 220 });
+  await expect(page.locator("#site-nav")).toBeHidden();
+  await menu.click();
+  await page.locator("#site-nav a").last().scrollIntoViewIfNeeded();
+  await expect(page.locator("#site-nav a").last()).toBeInViewport();
+});
+
+test("all search results fit a narrow phone", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/");
+  await page.keyboard.press("/");
+  const results = page.locator("#results");
+  await expect(results).toBeVisible();
+  expect(
+    await results.evaluate((node) => node.scrollWidth - node.clientWidth)
+  ).toBe(0);
+});
