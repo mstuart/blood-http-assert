@@ -258,7 +258,7 @@ const markup = await Promise.all(
   })
 );
 const sections =
-  /<h2 id="(?<id>[^"]+)">(?<title>.+?)<\/h2>(?<body>[\s\S]*?)(?=<h2 |<\/article>)/gu;
+  /<h[23] id="(?<id>[^"]+)">(?<title>.+?)<\/h[23]>(?<body>[\s\S]*?)(?=<h[23] |<\/article>)/gu;
 const plain = (html) =>
   html
     .replaceAll(/<[^>]+>/gu, " ")
@@ -302,10 +302,10 @@ await Promise.all(
 <body><a class="skip" href="#main">Skip to content</a>
 <header><div class="wrap head"><a class="brand" href="index.html"><img width="30" height="30" src="logo.svg" alt="">Blood HTTP Assert</a>
 <nav id="site-nav">${pageLinks(page)}</nav>
-<div class="utils"><button aria-label="Search documentation" id="find" type="button">${icon("search")} <span>Search docs</span> <kbd>/</kbd></button><button class="tool" aria-label="Switch theme" id="theme" type="button">${icon("moon")}${icon("sun")}</button><button class="tool" id="menu" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="site-nav">${icon("menu")}</button></div></div></header>
+<div class="utils"><button aria-label="Search documentation" id="find" aria-haspopup="dialog" aria-keyshortcuts="/ Control+k Meta+k" type="button">${icon("search")} <span>Search docs</span> <kbd>/</kbd></button><button class="tool" aria-label="Switch theme" id="theme" type="button">${icon("moon")}${icon("sun")}</button><button class="tool" id="menu" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="site-nav">${icon("menu")}</button></div></div></header>
 <main class="wrap" id="main">${content}</main>
 <footer class="wrap"><a class="brand" href="index.html"><img width="22" height="22" src="logo.svg" alt="">Blood HTTP Assert</a><div><a href="${archiveName}" download>Source v0.1.0</a> <i>/</i> <a href="license.txt">MIT license</a> <i>/</i> <a href="https://blood-lang.org/">Blood language </a></div></footer>
-<dialog aria-label="Search documentation"><div class="searchbox">${icon("search")}<input autofocus type="search" placeholder="Search guides and API reference" aria-label="Search guides and API reference"><button type="button" class="tool" aria-label="Close search">${icon("close")}</button></div><div id="results"></div></dialog>
+<dialog aria-label="Search documentation"><div class="searchbox">${icon("search")}<input id="query" aria-controls="results" autofocus type="search" placeholder="Search guides and API reference" aria-label="Search guides and API reference"><button type="button" class="tool" aria-label="Close search">${icon("close")}</button></div><output id="matches" for="query" aria-live="polite"></output><div id="results"></div></dialog>
 </body></html>`
     );
   })

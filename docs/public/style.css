@@ -626,6 +626,12 @@ dialog::backdrop {
   background: transparent;
   border: 0;
 }
+#matches {
+  display: block;
+  padding: 10px 22px 0;
+  font-size: 13px;
+  color: var(--copy);
+}
 #results {
   max-height: 56vh;
   padding: 10px;
@@ -633,11 +639,13 @@ dialog::backdrop {
 }
 #results a {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   align-items: center;
   justify-content: space-between;
   padding: 12px;
   font-size: 15px;
+  overflow-wrap: anywhere;
   border-radius: 7px;
 }
 #results a:hover,
@@ -719,6 +727,8 @@ dialog::backdrop {
   .head nav.open {
     display: grid;
     gap: 0;
+    max-height: calc(100dvh - var(--bar));
+    overflow-y: auto;
   }
   .head nav a {
     min-height: 46px;
